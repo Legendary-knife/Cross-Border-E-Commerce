@@ -12,31 +12,47 @@ import {
   Megaphone,
   PackageSearch,
   RefreshCcw,
+  RotateCcw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
+  Target,
   Truck,
   Printer,
   Wand2,
+  Gauge,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import './App.css'
-
-type Platform = 'Amazon' | 'TikTok Shop'
-
-type FormState = {
-  productName: string
-  category: string
-  productUrl: string
-  competitorUrls: string
-  sellingPoints: string
-  tone: string
-  salePriceUsd: string
-  sourceCostCny: string
-  shippingUsd: string
-  adCostUsd: string
-  exchangeRate: string
-}
+import {
+  buildReportText,
+  calculateEconomics,
+  comparePlatforms,
+  createAdScript,
+  createChineseReport,
+  createEnglishCompetitorBrief,
+  createListing,
+  createProfitSandbox,
+  DRAFT_STORAGE_KEY,
+  defaultForm,
+  demoPresets,
+  evaluateSnapshot,
+  formatStatus,
+  formatUsd,
+  getToneLabel,
+  hasBlockingIssue,
+  isFormState,
+  isPlatform,
+  parseMoney,
+  PLATFORM_FEES,
+  splitCompetitors,
+  TONE_PRESETS,
+  validateForm,
+  type DemoPreset,
+  type FormState,
+  type Platform,
+} from './report'
 
 type ManualDownload = {
   url: string
@@ -71,117 +87,12 @@ type SavedDraft = {
   platforms: Platform[]
 }
 
-type DemoPreset = {
-  id: string
-  name: string
-  description: string
-  form: FormState
-  platforms: Platform[]
-}
-
 type SkillModule = {
   name: string
   role: string
   output: string
-  status: '已纳入' | '待接入'
+  status: '模板已实现' | '待接数据源' | '手动输入'
   icon: typeof Search
-}
-
-const DRAFT_STORAGE_KEY = 'cross-border-ecommerce-draft'
-
-const defaultForm: FormState = {
-  productName: 'Cordless portable blender',
-  category: 'Kitchen & Home',
-  productUrl: 'https://www.amazon.com/dp/example-blender',
-  competitorUrls:
-    'https://www.amazon.com/dp/competitor-a\nhttps://shop.tiktok.com/view/product/example',
-  sellingPoints:
-    'USB-C charging, BPA-free cup, easy cleaning, compact for travel, 12 oz capacity',
-  tone: 'Direct response',
-  salePriceUsd: '34',
-  sourceCostCny: '68',
-  shippingUsd: '4.8',
-  adCostUsd: '5.2',
-  exchangeRate: '7.12',
-}
-
-const demoPresets: DemoPreset[] = [
-  {
-    id: 'portable-blender',
-    name: '便携榨汁杯',
-    description: '适合演示 Amazon + TikTok Shop 双平台机会判断。',
-    form: defaultForm,
-    platforms: ['Amazon', 'TikTok Shop'],
-  },
-  {
-    id: 'pet-grooming-brush',
-    name: '宠物除毛刷',
-    description: '适合演示高频内容营销、痛点文案和广告脚本生成。',
-    form: {
-      productName: 'Self-cleaning pet grooming brush',
-      category: 'Pet Supplies',
-      productUrl: 'https://www.amazon.com/dp/example-pet-brush',
-      competitorUrls:
-        'https://www.amazon.com/dp/competitor-pet-a\nhttps://shop.tiktok.com/view/product/pet-brush-example',
-      sellingPoints:
-        'Self-cleaning button, gentle stainless steel pins, ergonomic handle, suitable for cats and dogs, reduces loose fur',
-      tone: 'Problem solution',
-      salePriceUsd: '19.9',
-      sourceCostCny: '26',
-      shippingUsd: '2.6',
-      adCostUsd: '3.8',
-      exchangeRate: '7.12',
-    },
-    platforms: ['Amazon', 'TikTok Shop'],
-  },
-  {
-    id: 'travel-organizer',
-    name: '旅行收纳包',
-    description: '适合演示利润测算、Listing 和图片检查清单。',
-    form: {
-      productName: 'Compression travel packing cubes',
-      category: 'Travel Accessories',
-      productUrl: 'https://www.amazon.com/dp/example-packing-cubes',
-      competitorUrls:
-        'https://www.amazon.com/dp/competitor-travel-a\nhttps://www.amazon.com/dp/competitor-travel-b',
-      sellingPoints:
-        'Compression zipper, lightweight fabric, suitcase organization, multiple sizes, water-resistant material',
-      tone: 'Premium practical',
-      salePriceUsd: '29.9',
-      sourceCostCny: '42',
-      shippingUsd: '3.4',
-      adCostUsd: '4.5',
-      exchangeRate: '7.12',
-    },
-    platforms: ['Amazon'],
-  },
-]
-
-function isPlatform(value: unknown): value is Platform {
-  return value === 'Amazon' || value === 'TikTok Shop'
-}
-
-function isFormState(value: unknown): value is FormState {
-  if (!value || typeof value !== 'object') {
-    return false
-  }
-
-  const candidate = value as Record<keyof FormState, unknown>
-  const requiredFields: Array<keyof FormState> = [
-    'productName',
-    'category',
-    'productUrl',
-    'competitorUrls',
-    'sellingPoints',
-    'tone',
-    'salePriceUsd',
-    'sourceCostCny',
-    'shippingUsd',
-    'adCostUsd',
-    'exchangeRate',
-  ]
-
-  return requiredFields.every((field) => typeof candidate[field] === 'string')
 }
 
 function loadSavedDraft(): SavedDraft {
@@ -238,298 +149,68 @@ const skillModules: SkillModule[] = [
     name: 'ecom-product-orchestrator',
     role: '总控编排',
     output: '把输入、测算、竞品、Listing、广告脚本和下一步任务串成一份运营报告。',
-    status: '已纳入',
+    status: '模板已实现',
     icon: ClipboardList,
   },
   {
     name: 'product-spy',
     role: '趋势雷达',
-    output: '判断当前商品是否值得继续做社媒热度、竞品数量和内容角度验证。',
-    status: '已纳入',
+    output: '需要社媒热度和竞品销量数据。当前仅统计已输入的竞品链接数量。',
+    status: '待接数据源',
     icon: PackageSearch,
   },
   {
     name: 'blue-ocean-sourcing',
     role: '蓝海采购',
-    output: '从差异化、工厂能力、打样成本和利润空间判断是否进入样品阶段。',
-    status: '已纳入',
+    output: '需要供应商报价和工厂能力数据。当前只做成本结构提示。',
+    status: '待接数据源',
     icon: Factory,
   },
   {
     name: 'global-price-comparison',
     role: '全球比价',
-    output: '用美国价格作为首个锚点，提醒后续接入其他站点价格带对比。',
-    status: '已纳入',
+    output: '需要各站点价格带数据。当前只用美国站售价作为单一锚点。',
+    status: '待接数据源',
     icon: Globe2,
   },
   {
     name: 'exchange-rate',
     role: '汇率换算',
     output: '把人民币采购价换算成美元成本，参与利润和毛利率判断。',
-    status: '已纳入',
+    status: '手动输入',
     icon: DollarSign,
   },
   {
     name: 'ecommerce-listing-generator',
     role: 'Listing 文案',
-    output: '生成美国 Amazon 可用的标题、五点描述、长描述和搜索词。',
-    status: '已纳入',
+    output: '按类目模板生成标题、五点描述、长描述和搜索词。',
+    status: '模板已实现',
     icon: FileText,
   },
   {
     name: 'skill-listing-image-optimizer',
     role: '图片检查',
-    output: '提醒主图、白底图、尺寸、场景图和 claim 证明图的检查事项。',
-    status: '已纳入',
+    output: '提供主图、白底图、尺寸图和证明图的检查清单，不自动判定。',
+    status: '模板已实现',
     icon: Camera,
   },
   {
     name: 'mjzj-sp',
     role: '服务商任务',
-    output: '把物流、海外仓、退货、拍摄和合规服务整理成后续跟进任务。',
-    status: '已纳入',
+    output: '需要物流、海外仓和合规服务商数据。当前只列出待跟进事项。',
+    status: '待接数据源',
     icon: Truck,
   },
 ]
 
-function splitCompetitors(value: string) {
-  return value
-    .split('\n')
-    .map((item) => item.trim())
-    .filter(Boolean)
-}
-
-function getDomain(url: string) {
-  try {
-    return new URL(url).hostname.replace('www.', '')
-  } catch {
-    return 'manual input'
-  }
-}
-
-function parseMoney(value: string) {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : 0
-}
-
-function calculateEconomics(form: FormState) {
-  const salePriceUsd = parseMoney(form.salePriceUsd)
-  const sourceCostCny = parseMoney(form.sourceCostCny)
-  const shippingUsd = parseMoney(form.shippingUsd)
-  const adCostUsd = parseMoney(form.adCostUsd)
-  const exchangeRate = parseMoney(form.exchangeRate) || 7.12
-  const sourceCostUsd = sourceCostCny / exchangeRate
-  const totalCostUsd = sourceCostUsd + shippingUsd + adCostUsd
-  const profitUsd = salePriceUsd - totalCostUsd
-  const margin = salePriceUsd > 0 ? (profitUsd / salePriceUsd) * 100 : 0
-  const status = margin >= 35 ? 'STRONG_GO' : margin >= 20 ? 'GO' : margin >= 10 ? 'WATCH' : 'PASS'
-
-  return {
-    salePriceUsd,
-    sourceCostUsd,
-    shippingUsd,
-    adCostUsd,
-    totalCostUsd,
-    profitUsd,
-    margin,
-    status,
-  }
-}
-
-function formatUsd(value: number) {
-  return `$${value.toFixed(2)}`
-}
-
-function formatStatus(value: string) {
-  const statusLabels: Record<string, string> = {
-    STRONG_GO: '强烈可测',
-    GO: '可以测试',
-    WATCH: '继续观察',
-    PASS: '暂不建议',
-  }
-
-  return statusLabels[value] ?? value.replaceAll('_', ' ')
-}
-
-function getDecisionSummary(status: string) {
-  if (status === 'STRONG_GO') {
-    return '利润空间较好，可以进入样品验证和素材测试。'
-  }
-
-  if (status === 'GO') {
-    return '可以小规模测试，但需要继续确认竞品价格和广告成本。'
-  }
-
-  if (status === 'WATCH') {
-    return '建议先观察，重点压低成本或提高售价后再测试。'
-  }
-
-  return '当前利润空间不足，不建议直接进入投放测试。'
-}
-
-function createListing(form: FormState) {
-  return `Amazon Listing Draft - US Market
-
-Title
-${form.productName}, USB-C Rechargeable Portable Blender, BPA-Free 12 oz Travel Cup for Smoothies, Shakes, Gym, Office, and Travel
-
-Bullet points
-1. Blend on the go: compact 12 oz design fits commute, gym, office, and travel routines.
-2. USB-C rechargeable: simple charging keeps the blender ready without extra adapters.
-3. BPA-free cup: built for daily smoothies, protein shakes, and light fruit blends.
-4. Easy to clean: detachable cup design helps reduce cleaning friction after each use.
-5. Clear usage fit: best for soft fruit, protein powder, and everyday drinks.
-
-Long description
-Built for buyers who want a fast personal smoothie without a full kitchen setup, this portable blender combines a compact cup, USB-C charging, and a simple cleaning flow. It is positioned for morning routines, post-workout drinks, desk use, and travel.
-
-Search keywords
-portable blender, personal blender, USB blender, travel blender, smoothie blender, protein shake blender`
-}
-
-function createAdScript(form: FormState) {
-  return `TikTok Shop Ad Script - US Market
-
-Product
-${form.productName}
-
-Video angle
-Daily smoothie in 30 seconds, from desk to gym bag.
-
-15-second script
-0-3s: Show the bulky blender problem on a busy morning.
-Voiceover: "No time for the big blender?"
-
-4-8s: Add soft fruit, milk, and protein powder into the portable cup.
-Voiceover: "This USB-C portable blender makes a quick shake anywhere."
-
-9-12s: Show blending, pouring, and quick rinse.
-Voiceover: "Blend, drink, rinse, and go."
-
-13-15s: Product close-up with offer frame.
-Voiceover: "Tap to get yours on TikTok Shop."
-
-Primary CTA
-Shop now
-
-Caption variants
-- Your morning smoothie just got easier.
-- Small blender, simple routine.
-- For desk, gym, travel, and busy mornings.`
-}
-
-function createEnglishCompetitorBrief(form: FormState) {
-  const competitors = splitCompetitors(form.competitorUrls)
-  const domains = competitors.map(getDomain).join(', ') || 'manual competitor set'
-
-  return `Competitor Readout - US Market
-
-Product
-${form.productName}
-
-Category
-${form.category}
-
-Sources
-${domains}
-
-Main competitor claims
-- Fast blending for shakes and smoothies
-- Travel-friendly form factor
-- USB charging and easy cleaning
-- Giftable lifestyle positioning
-
-Observed buyer pain points
-- Weak motor performance with frozen fruit
-- Battery life is unclear or overstated
-- Cleaning claims need proof
-- Leakage risk is a repeated trust concern
-
-Opportunity angle
-- Lead with proof-backed portability
-- Avoid overpromising frozen-fruit performance
-- Show cleaning and leak testing in video assets
-- Keep Amazon copy specification-heavy and TikTok copy demo-heavy`
-}
-
-function createChineseReport(form: FormState, platforms: Platform[]) {
-  const economics = calculateEconomics(form)
-  const competitors = splitCompetitors(form.competitorUrls)
-  const competitorDomains = competitors.map(getDomain)
-  const productSpyScore = Math.min(92, 58 + competitors.length * 8)
-  const imageScore = form.sellingPoints.toLowerCase().includes('bpa') ? 82 : 68
-  const sourcingScore = economics.margin >= 35 ? 86 : economics.margin >= 20 ? 72 : 58
-  const priceScore = economics.margin >= 35 ? 88 : economics.margin >= 20 ? 74 : 55
-
-  return {
-    economics,
-    competitors,
-    competitorDomains,
-    productSpyScore,
-    imageScore,
-    sourcingScore,
-    priceScore,
-    decision: formatStatus(economics.status),
-    decisionSummary: getDecisionSummary(economics.status),
-    platforms: platforms.join(' / '),
-    nextActions: [
-      '确认竞品真实销量、评价数量和近 30 天内容热度。',
-      '找 3 家供应商询价，重点确认 MOQ、打样费、交期、质检标准。',
-      '补齐主图、场景图、尺寸图、卖点证明图，优先满足 Amazon 主图规范。',
-      '用英文 Listing 和 TikTok 脚本各做 2 个版本，准备小预算广告测试。',
-      '导出报告给运营或供应链同事复核，再决定是否进入样品采购。',
-    ],
-    risks: [
-      '当前链接解析和竞品数据仍是前端模拟，真实上线前必须接后端解析服务。',
-      '利润测算没有包含平台佣金、仓储费、退货损耗和税费。',
-      '广告脚本和 Listing 文案需要人工复核平台禁词、医疗/功效类 claim。',
-    ],
-  }
-}
-
-function buildReportText(form: FormState, platforms: Platform[], listing: string, adScript: string) {
-  const report = createChineseReport(form, platforms)
-
-  return `跨境电商 AI 运营报告
-
-商品：${form.productName}
-类目：${form.category}
-目标市场：美国
-平台：${report.platforms}
-
-一、机会结论
-判断：${report.decision}
-说明：${report.decisionSummary}
-
-二、利润测算
-目标售价：${formatUsd(report.economics.salePriceUsd)}
-采购成本折美元：${formatUsd(report.economics.sourceCostUsd)}
-预估运费：${formatUsd(report.economics.shippingUsd)}
-预估广告成本：${formatUsd(report.economics.adCostUsd)}
-总成本：${formatUsd(report.economics.totalCostUsd)}
-单件利润：${formatUsd(report.economics.profitUsd)}
-毛利率：${report.economics.margin.toFixed(1)}%
-
-三、竞品与趋势
-竞品数量：${report.competitors.length}
-竞品来源：${report.competitorDomains.join(', ') || 'manual input'}
-Product Spy 评分：${report.productSpyScore}/100
-Price Compare 评分：${report.priceScore}/100
-Blue Ocean 评分：${report.sourcingScore}/100
-Image Optimizer 评分：${report.imageScore}/100
-
-四、下一步行动
-${report.nextActions.map((item, index) => `${index + 1}. ${item}`).join('\n')}
-
-五、主要风险
-${report.risks.map((item, index) => `${index + 1}. ${item}`).join('\n')}
-
-六、英文 Listing 素材
-${listing}
-
-七、英文 TikTok 素材
-${adScript}`
-}
+const imageChecklist = [
+  { label: '主图纯白背景，商品占比约 85%', detail: 'Amazon 主图硬性规范' },
+  { label: '主图不含水印、边框、促销文字', detail: '违规会导致 listing 被压制' },
+  { label: '至少 6 张副图，覆盖尺寸和场景', detail: '影响转化率的直接因素' },
+  { label: '尺寸图标注真实单位（英寸）', detail: '退货率的主要来源之一' },
+  { label: '卖点 claim 配对应证明图', detail: 'BPA-free、防水等需可验证' },
+  { label: '视频素材 15 秒内出现产品', detail: 'TikTok 完播率的关键' },
+]
 
 function createDocxParagraphs(content: string, docx: DocxModule) {
   const { HeadingLevel, Paragraph, TextRun } = docx
@@ -675,6 +356,8 @@ function App() {
   const [exportStatus, setExportStatus] = useState('点击“导出 DOCX”保存完整中文运营报告。')
   const [manualDownload, setManualDownload] = useState<ManualDownload | null>(null)
   const [draftStatus, setDraftStatus] = useState('草稿已载入')
+  const [sandboxPrice, setSandboxPrice] = useState(() => parseMoney(initialDraft.form.salePriceUsd))
+  const [sandboxAd, setSandboxAd] = useState(() => parseMoney(initialDraft.form.adCostUsd))
 
   const competitors = useMemo(
     () => splitCompetitors(form.competitorUrls),
@@ -684,20 +367,36 @@ function App() {
   const adScript = useMemo(() => createAdScript(form), [form])
   const competitorBrief = useMemo(() => createEnglishCompetitorBrief(form), [form])
   const report = useMemo(() => createChineseReport(form, platforms), [form, platforms])
+  const economics = useMemo(() => calculateEconomics(form, platforms), [form, platforms])
+  const platformCompare = useMemo(() => comparePlatforms(form, platforms), [form, platforms])
+  const fieldIssues = useMemo(() => validateForm(form), [form])
+  const blocked = hasBlockingIssue(fieldIssues)
+  const issueByField = useMemo(() => {
+    const map = new Map<string, { level: 'error' | 'warn'; message: string }>()
+    for (const issue of fieldIssues) {
+      if (!map.has(issue.field)) {
+        map.set(issue.field, { level: issue.level, message: issue.message })
+      }
+    }
+    return map
+  }, [fieldIssues])
   const fullReportText = useMemo(
     () => buildReportText(form, platforms, listingDraft, adScript),
     [adScript, form, listingDraft, platforms],
   )
 
-  const readinessScore = Math.min(
-    100,
-    20 +
-      (form.productName ? 15 : 0) +
-      (form.productUrl ? 18 : 0) +
-      (competitors.length ? 22 : 0) +
-      (form.sellingPoints ? 15 : 0) +
-      (parseMoney(form.salePriceUsd) ? 10 : 0),
+  const basePrice = parseMoney(form.salePriceUsd)
+  const baseAd = parseMoney(form.adCostUsd)
+  const sandbox = useMemo(() => createProfitSandbox(form, platforms), [form, platforms])
+  const liveSnapshot = useMemo(
+    () => evaluateSnapshot(form, platforms, { salePriceUsd: sandboxPrice, adCostUsd: sandboxAd }),
+    [form, platforms, sandboxPrice, sandboxAd],
   )
+  const sandboxDirty = sandboxPrice !== basePrice || sandboxAd !== baseAd
+  const priceSliderMin = Math.max(1, Math.round(basePrice * 0.5))
+  const priceSliderMax = Math.max(priceSliderMin + 1, Math.round(basePrice * 1.5))
+  const adSliderMax = Math.max(8, Math.round(baseAd * 2 * 2) / 2)
+
   const inputChecklist = useMemo(
     () => [
       {
@@ -728,6 +427,8 @@ function App() {
     [competitors.length, form],
   )
 
+  const filledCount = inputChecklist.filter((item) => item.done).length
+
   useEffect(() => {
     return () => {
       if (manualDownload) {
@@ -756,7 +457,28 @@ function App() {
 
   function updateForm(field: keyof FormState, value: string) {
     setForm((current) => ({ ...current, [field]: value }))
+    if (field === 'salePriceUsd') {
+      setSandboxPrice(parseMoney(value))
+    }
+    if (field === 'adCostUsd') {
+      setSandboxAd(parseMoney(value))
+    }
     setDraftStatus('草稿已自动保存')
+  }
+
+  function applySandbox() {
+    setForm((current) => ({
+      ...current,
+      salePriceUsd: sandboxPrice.toFixed(2),
+      adCostUsd: sandboxAd.toFixed(2),
+    }))
+    setDraftStatus('沙盘假设已写回输入区')
+    setExportStatus('利润沙盘的售价和广告费已写回输入区，报告结论已按新假设重算。')
+  }
+
+  function resetSandbox() {
+    setSandboxPrice(basePrice)
+    setSandboxAd(baseAd)
   }
 
   function togglePlatform(platform: Platform) {
@@ -777,20 +499,29 @@ function App() {
   function loadPreset(preset: DemoPreset) {
     setForm(preset.form)
     setPlatforms(preset.platforms)
+    setSandboxPrice(parseMoney(preset.form.salePriceUsd))
+    setSandboxAd(parseMoney(preset.form.adCostUsd))
     setGeneratedAt(`已加载演示样例：${preset.name}`)
-    setExportStatus('样例已加载，可以直接演示报告、复制或导出 DOCX。')
+    setExportStatus('样例已加载，可以直接演示报告、利润沙盘、复制或导出 DOCX。')
     setDraftStatus(`已加载样例：${preset.name}`)
   }
 
   function resetDraft() {
     setForm(defaultForm)
     setPlatforms(['Amazon', 'TikTok Shop'])
+    setSandboxPrice(parseMoney(defaultForm.salePriceUsd))
+    setSandboxAd(parseMoney(defaultForm.adCostUsd))
     setGeneratedAt('已重置为默认演示数据')
     setExportStatus('默认演示数据已恢复。')
     setDraftStatus('已重置为默认演示数据')
   }
 
   async function exportDocx() {
+    if (blocked) {
+      setExportStatus('输入存在错误，请先修正标红的字段再导出。')
+      return
+    }
+
     const fileName = `${sanitizeFileName(form.productName) || 'ecommerce-report'}-运营报告.docx`
     setIsExporting(true)
     setExportStatus('正在准备 DOCX 文件...')
@@ -824,6 +555,11 @@ function App() {
   }
 
   async function copyReport() {
+    if (blocked) {
+      setExportStatus('输入存在错误，请先修正标红的字段再复制。')
+      return
+    }
+
     try {
       await navigator.clipboard.writeText(fullReportText)
       setExportStatus('报告正文已复制。可以直接粘贴到 Word、WPS 或飞书文档。')
@@ -834,6 +570,11 @@ function App() {
   }
 
   function openPrintView() {
+    if (blocked) {
+      setExportStatus('输入存在错误，请先修正标红的字段再打开打印版。')
+      return
+    }
+
     const escapedReport = fullReportText
       .replaceAll('&', '&amp;')
       .replaceAll('<', '&lt;')
@@ -874,7 +615,8 @@ function App() {
           <p className="eyebrow">跨境电商 AI 运营台</p>
           <h1>输入商品和竞品链接，一键生成中文运营报告与英文销售素材</h1>
           <p className="hero-copy">
-            这版把你发来的 Skill 组合成一条完整流程：趋势判断、蓝海采购、价格测算、Listing、广告脚本、图片检查和服务商任务。
+            把 8 个电商 Skill 串成一条完整流程：趋势判断、蓝海采购、成本测算、Listing、广告脚本、图片检查和服务商任务。
+            当前版本为前端原型，竞品销量与社媒热度尚未接入，成本按标准费率量级估算。
           </p>
         </div>
         <div className="hero-actions">
@@ -882,15 +624,31 @@ function App() {
             <RefreshCcw size={18} />
             一键生成报告
           </button>
-          <button type="button" className="primary-button" onClick={exportDocx} disabled={isExporting}>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={exportDocx}
+            disabled={isExporting || blocked}
+            title={blocked ? '请先修正输入区的错误项' : undefined}
+          >
             <Download size={18} />
             {isExporting ? '导出中...' : '导出 DOCX'}
           </button>
-          <button type="button" className="secondary-button" onClick={copyReport}>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={copyReport}
+            disabled={blocked}
+          >
             <Copy size={18} />
             复制报告
           </button>
-          <button type="button" className="secondary-button" onClick={openPrintView}>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={openPrintView}
+            disabled={blocked}
+          >
             <Printer size={18} />
             打印版
           </button>
@@ -931,7 +689,9 @@ function App() {
           <div className="checklist-card">
             <div>
               <strong>输入完整度</strong>
-              <span>{readinessScore}%</span>
+              <span>
+                {filledCount}/{inputChecklist.length}
+              </span>
             </div>
             <ul>
               {inputChecklist.map((item) => (
@@ -941,6 +701,7 @@ function App() {
                 </li>
               ))}
             </ul>
+            <p className="checklist-note">只检查是否填写，不校验内容是否正确。</p>
           </div>
 
           <div className="step-card">
@@ -1000,53 +761,69 @@ function App() {
                 onChange={(event) => updateForm('sellingPoints', event.target.value)}
               />
             </label>
+            <label>
+              文案语气
+              <select
+                value={form.tone}
+                onChange={(event) => updateForm('tone', event.target.value)}
+              >
+                {TONE_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.label}>
+                    {preset.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
 
           <div className="step-card">
             <span>步骤 3</span>
             <h3>利润测算假设</h3>
             <div className="money-grid">
-              <label>
-                售价 USD
-                <input
-                  inputMode="decimal"
-                  value={form.salePriceUsd}
-                  onChange={(event) => updateForm('salePriceUsd', event.target.value)}
-                />
-              </label>
-              <label>
-                采购成本 CNY
-                <input
-                  inputMode="decimal"
-                  value={form.sourceCostCny}
-                  onChange={(event) => updateForm('sourceCostCny', event.target.value)}
-                />
-              </label>
-              <label>
-                运费 USD
-                <input
-                  inputMode="decimal"
-                  value={form.shippingUsd}
-                  onChange={(event) => updateForm('shippingUsd', event.target.value)}
-                />
-              </label>
-              <label>
-                广告费 USD
-                <input
-                  inputMode="decimal"
-                  value={form.adCostUsd}
-                  onChange={(event) => updateForm('adCostUsd', event.target.value)}
-                />
-              </label>
-              <label className="wide-field">
-                人民币兑美元
-                <input
-                  inputMode="decimal"
-                  value={form.exchangeRate}
-                  onChange={(event) => updateForm('exchangeRate', event.target.value)}
-                />
-              </label>
+              {(
+                [
+                  { field: 'salePriceUsd', label: '售价 USD', wide: false },
+                  { field: 'sourceCostCny', label: '采购成本 CNY', wide: false },
+                  { field: 'shippingUsd', label: '运费 USD', wide: false },
+                  { field: 'adCostUsd', label: '广告费 USD', wide: false },
+                  { field: 'exchangeRate', label: '人民币兑美元', wide: true },
+                ] as const
+              ).map((item) => {
+                const issue = issueByField.get(item.field)
+                return (
+                  <label key={item.field} className={item.wide ? 'wide-field' : ''}>
+                    {item.label}
+                    <input
+                      inputMode="decimal"
+                      className={issue ? `input-${issue.level}` : ''}
+                      value={form[item.field]}
+                      onChange={(event) => updateForm(item.field, event.target.value)}
+                    />
+                    {issue && <em className={`field-issue issue-${issue.level}`}>{issue.message}</em>}
+                  </label>
+                )
+              })}
             </div>
+            <ul className="fee-list">
+              {platforms.map((platform) => {
+                const fees = PLATFORM_FEES[platform]
+                return (
+                  <li key={platform}>
+                    <strong>{platform}</strong>
+                    <span>
+                      佣金 {(fees.commissionRate * 100).toFixed(0)}% · {fees.fulfilmentLabel} $
+                      {fees.fulfilmentUsd.toFixed(2)} · 仓储 ${fees.storageFeeUsd.toFixed(2)} ·
+                      退货 {(fees.returnsRate * 100).toFixed(1)}%
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+            <p className="field-note">
+              {platforms.length > 1
+                ? '已同时选中多个平台，结论取毛利率最低的那个。'
+                : '费率按公开标准量级估算，实际以类目、尺寸和季度费率为准。'}
+            </p>
           </div>
         </aside>
 
@@ -1055,7 +832,10 @@ function App() {
             <div>
               <p className="eyebrow">中文运营报告</p>
               <h2>{form.productName}</h2>
-              <p>{generatedAt}，目标市场：美国，平台：{report.platforms}</p>
+              <p>
+                {generatedAt}，目标市场：美国，平台：{report.platforms}，语气：
+                {getToneLabel(form.tone)}
+              </p>
             </div>
             <div className="export-status" role="status">
               <span>{exportStatus}</span>
@@ -1067,26 +847,39 @@ function App() {
             </div>
           </div>
 
-          <div className="kpi-grid">
+          {fieldIssues.length > 0 && (
+            <div className={blocked ? 'issue-banner issue-error' : 'issue-banner issue-warn'}>
+              <strong>{blocked ? '输入有问题，报告暂不可用' : '输入有需要确认的地方'}</strong>
+              <ul>
+                {fieldIssues.map((issue) => (
+                  <li key={`${issue.field}-${issue.message}`}>{issue.message}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className={blocked ? 'kpi-grid is-blocked' : 'kpi-grid'}>
             <article>
               <span>机会判断</span>
-              <strong>{report.decision}</strong>
-              <p>{report.decisionSummary}</p>
+              <strong>{blocked ? '—' : report.decision}</strong>
+              <p>{blocked ? '输入修正后重新计算。' : report.decisionSummary}</p>
             </article>
             <article>
-              <span>准备度</span>
-              <strong>{readinessScore}%</strong>
-              <p>输入越完整，报告可信度越高。</p>
+              <span>输入完整度</span>
+              <strong>
+                {filledCount}/{inputChecklist.length}
+              </strong>
+              <p>只统计已填写的字段数量。</p>
             </article>
             <article>
               <span>毛利率</span>
-              <strong>{report.economics.margin.toFixed(1)}%</strong>
-              <p>未含平台佣金、仓储和退货损耗。</p>
+              <strong>{blocked ? '—' : `${economics.margin.toFixed(1)}%`}</strong>
+              <p>{blocked ? '输入修正后重新计算。' : '已计入佣金、配送、仓储和退货损耗。'}</p>
             </article>
             <article>
               <span>单件利润</span>
-              <strong>{formatUsd(report.economics.profitUsd)}</strong>
-              <p>售价减采购、物流和广告成本。</p>
+              <strong>{blocked ? '—' : formatUsd(economics.profitUsd)}</strong>
+              <p>{blocked ? '输入修正后重新计算。' : '售价减全部七项成本。'}</p>
             </article>
           </div>
 
@@ -1096,38 +889,273 @@ function App() {
                 <ShieldCheck size={18} />
                 <h3>一、机会结论</h3>
               </div>
-              <p>
-                当前商品在 {report.platforms} 的初步判断为 <strong>{report.decision}</strong>。
-                {report.decisionSummary}
-              </p>
-              <div className="score-list">
-                <span>Product Spy：{report.productSpyScore}/100</span>
-                <span>Blue Ocean：{report.sourcingScore}/100</span>
-                <span>Price Compare：{report.priceScore}/100</span>
-                <span>Image Optimizer：{report.imageScore}/100</span>
-              </div>
+              {blocked ? (
+                <p className="blocked-note">
+                  输入存在错误，暂不给出结论。修正左侧标红的字段后会自动重新计算。
+                </p>
+              ) : (
+                <>
+                  <p>
+                    当前商品在 {report.platforms} 的初步判断为 <strong>{report.decision}</strong>。
+                    {report.decisionSummary}
+                  </p>
+                  <p className="card-note">
+                    判断依据只有成本与利润结构。竞品销量、评价数量和社媒热度尚未接入，不参与判断。
+                  </p>
+                </>
+              )}
             </article>
 
             <article className="report-card">
               <div className="card-heading">
                 <DollarSign size={18} />
-                <h3>二、利润测算</h3>
+                <h3>二、成本结构</h3>
               </div>
-              <div className="economics-grid">
-                <span>售价 {formatUsd(report.economics.salePriceUsd)}</span>
-                <span>采购 {formatUsd(report.economics.sourceCostUsd)}</span>
-                <span>运费 {formatUsd(report.economics.shippingUsd)}</span>
-                <span>广告 {formatUsd(report.economics.adCostUsd)}</span>
-                <span>总成本 {formatUsd(report.economics.totalCostUsd)}</span>
-                <span>利润 {formatUsd(report.economics.profitUsd)}</span>
-              </div>
+              {blocked && (
+                <p className="blocked-note">输入存在错误，成本结构暂不计算。</p>
+              )}
+              <ul className={blocked ? 'cost-list is-blocked' : 'cost-list'}>
+                {economics.breakdown.map((line) => (
+                  <li key={line.label}>
+                    <div>
+                      <span>{line.label}</span>
+                      <strong>{formatUsd(line.usd)}</strong>
+                    </div>
+                    <div className="cost-bar">
+                      <span style={{ width: `${Math.min(100, line.share)}%` }} />
+                    </div>
+                    <em>占售价 {line.share.toFixed(1)}%</em>
+                  </li>
+                ))}
+              </ul>
+              {!blocked && (
+                <div className="cost-total">
+                  <span>总成本 {formatUsd(economics.totalCostUsd)}</span>
+                  <strong>利润 {formatUsd(economics.profitUsd)}</strong>
+                </div>
+              )}
+              {!blocked && platformCompare.length > 1 && (
+                <div className="platform-compare">
+                  <strong>平台对比</strong>
+                  {platformCompare.map((item) => (
+                    <div key={item.platform} className="compare-row">
+                      <span>{item.platform}</span>
+                      <span>{formatUsd(item.profitUsd)}</span>
+                      <em>{item.margin.toFixed(1)}%</em>
+                    </div>
+                  ))}
+                  <p>结论取毛利率较低的平台，因为它决定这个 SKU 能不能做。</p>
+                </div>
+              )}
             </article>
           </div>
+
+          <article className="report-card sandbox-card">
+            <div className="card-heading">
+              <SlidersHorizontal size={18} />
+              <h3>三、利润沙盘 What-if</h3>
+            </div>
+            {blocked ? (
+              <p className="blocked-note">
+                输入存在错误，沙盘暂不可用。修正左侧标红字段后会自动恢复。
+              </p>
+            ) : (
+              <>
+                <p className="card-note">
+                  拖动滑块模拟售价和广告费变化，测算口径与报告正文完全一致。沙盘只做模拟，点“写回输入区”才会修改左侧假设。
+                </p>
+
+                <div className="sandbox-sliders">
+                  <label>
+                    <span>
+                      模拟售价 USD <strong>{formatUsd(sandboxPrice)}</strong>
+                    </span>
+                    <input
+                      type="range"
+                      min={priceSliderMin}
+                      max={priceSliderMax}
+                      step={0.5}
+                      value={Math.min(sandboxPrice, priceSliderMax)}
+                      onChange={(event) => setSandboxPrice(Number(event.target.value))}
+                    />
+                    <em>
+                      区间 {formatUsd(priceSliderMin)} – {formatUsd(priceSliderMax)}
+                    </em>
+                  </label>
+                  <label>
+                    <span>
+                      模拟广告费 USD <strong>{formatUsd(sandboxAd)}</strong>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={adSliderMax}
+                      step={0.25}
+                      value={Math.min(sandboxAd, adSliderMax)}
+                      onChange={(event) => setSandboxAd(Number(event.target.value))}
+                    />
+                    <em>
+                      区间 {formatUsd(0)} – {formatUsd(adSliderMax)}
+                    </em>
+                  </label>
+                  <div className="sandbox-actions">
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={applySandbox}
+                      disabled={!sandboxDirty}
+                    >
+                      写回输入区
+                    </button>
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={resetSandbox}
+                      disabled={!sandboxDirty}
+                    >
+                      <RotateCcw size={14} />
+                      恢复表单值
+                    </button>
+                  </div>
+                </div>
+
+                <div className={`sandbox-live band-${liveSnapshot.band}`}>
+                  <div>
+                    <span>模拟毛利率</span>
+                    <strong>{liveSnapshot.margin.toFixed(1)}%</strong>
+                  </div>
+                  <div>
+                    <span>单件利润</span>
+                    <strong>{formatUsd(liveSnapshot.profitUsd)}</strong>
+                  </div>
+                  <div>
+                    <span>机会判断</span>
+                    <strong>{formatStatus(liveSnapshot.status)}</strong>
+                  </div>
+                  <div>
+                    <span>测算平台</span>
+                    <strong>{liveSnapshot.platform}</strong>
+                  </div>
+                </div>
+
+                <div className="breakeven-grid">
+                  <div>
+                    <span>保本售价</span>
+                    <strong>{formatUsd(sandbox.breakEven.breakEvenPriceUsd)}</strong>
+                    <em>利润为 0 时的最低售价</em>
+                  </div>
+                  <div>
+                    <span>30% 毛利目标售价</span>
+                    <strong>
+                      {sandbox.breakEven.targetPriceUsd === null
+                        ? '不可达'
+                        : formatUsd(sandbox.breakEven.targetPriceUsd)}
+                    </strong>
+                    <em>达到 30% 毛利率所需售价</em>
+                  </div>
+                  <div>
+                    <span>盈亏平衡 ACoS</span>
+                    <strong>{sandbox.breakEven.breakEvenAcos.toFixed(1)}%</strong>
+                    <em>广告费占售价比例上限</em>
+                  </div>
+                  <div>
+                    <span>当前 ACoS</span>
+                    <strong>{sandbox.breakEven.currentAcos.toFixed(1)}%</strong>
+                    <em>安全余量 {sandbox.breakEven.acosHeadroom.toFixed(1)}%</em>
+                  </div>
+                </div>
+
+                <div className="sandbox-section-title">
+                  <Gauge size={16} />
+                  <strong>三情景测算（只调整广告费）</strong>
+                </div>
+                <table className="scenario-table">
+                  <thead>
+                    <tr>
+                      <th>情景</th>
+                      <th>广告费</th>
+                      <th>单件利润</th>
+                      <th>毛利率</th>
+                      <th>判断</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sandbox.scenarios.map((scenario) => (
+                      <tr key={scenario.id}>
+                        <td>
+                          <strong>{scenario.label}</strong>
+                          <em>{scenario.description}</em>
+                        </td>
+                        <td>
+                          {formatUsd(scenario.adCostUsd)}
+                          <em>×{scenario.adFactor}</em>
+                        </td>
+                        <td>{formatUsd(scenario.profitUsd)}</td>
+                        <td>{scenario.margin.toFixed(1)}%</td>
+                        <td>
+                          <span className={`band-badge band-${scenario.band}`}>
+                            {formatStatus(scenario.status)}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
+                <div className="sandbox-section-title">
+                  <Target size={16} />
+                  <strong>敏感性矩阵（单元格为毛利率 %）</strong>
+                </div>
+                <div className="heatmap" role="table" aria-label="售价和广告费敏感性矩阵">
+                  <div className="heatmap-row heatmap-header">
+                    <span>售价 ＼ 广告费</span>
+                    {sandbox.adFactors.map((factor) => (
+                      <span key={factor}>×{factor.toFixed(2)}</span>
+                    ))}
+                  </div>
+                  {sandbox.sensitivity.map((row) => (
+                    <div className="heatmap-row" key={row[0].priceFactor}>
+                      <span className="heatmap-row-label">
+                        ×{row[0].priceFactor.toFixed(2)}
+                      </span>
+                      {row.map((cell) => (
+                        <span
+                          key={`${cell.priceFactor}-${cell.adFactor}`}
+                          className={`heatmap-cell band-${cell.band}${cell.isBase ? ' is-base' : ''}`}
+                          title={`售价 ${formatUsd(cell.priceUsd)}，广告费 ${formatUsd(cell.adCostUsd)}，单件利润 ${formatUsd(cell.profitUsd)}，毛利率 ${cell.margin.toFixed(1)}%`}
+                        >
+                          {cell.margin.toFixed(1)}%
+                        </span>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+                <div className="heatmap-legend">
+                  <span>
+                    <i className="band-strong" />
+                    ≥35% 强烈可测
+                  </span>
+                  <span>
+                    <i className="band-go" />
+                    20–35% 可以测试
+                  </span>
+                  <span>
+                    <i className="band-watch" />
+                    10–20% 继续观察
+                  </span>
+                  <span>
+                    <i className="band-pass" />
+                    &lt;10% 暂不建议
+                  </span>
+                </div>
+              </>
+            )}
+          </article>
 
           <article className="report-card">
             <div className="card-heading">
               <Sparkles size={18} />
-              <h3>三、Skill 编排结果</h3>
+              <h3>四、Skill 编排结果</h3>
             </div>
             <div className="skill-orchestrator">
               {skillModules.map((item) => {
@@ -1140,7 +1168,17 @@ function App() {
                     </div>
                     <span>{item.name}</span>
                     <p>{item.output}</p>
-                    <em>{item.status}</em>
+                    <em
+                      className={
+                        item.status === '模板已实现'
+                          ? 'status-ready'
+                          : item.status === '手动输入'
+                            ? 'status-manual'
+                            : 'status-pending'
+                      }
+                    >
+                      {item.status}
+                    </em>
                   </div>
                 )
               })}
@@ -1151,29 +1189,48 @@ function App() {
             <article className="report-card">
               <div className="card-heading">
                 <BarChart3 size={18} />
-                <h3>四、竞品洞察</h3>
+                <h3>五、竞品洞察</h3>
               </div>
               <pre>{competitorBrief}</pre>
             </article>
 
             <article className="report-card">
               <div className="card-heading">
-                <CheckCircle2 size={18} />
-                <h3>五、下一步行动</h3>
+                <Camera size={18} />
+                <h3>六、图片与素材检查</h3>
               </div>
-              <ol className="action-list">
-                {report.nextActions.map((item) => (
-                  <li key={item}>{item}</li>
+              <ul className="check-list">
+                {imageChecklist.map((item) => (
+                  <li key={item.label}>
+                    <CheckCircle2 size={15} />
+                    <div>
+                      <strong>{item.label}</strong>
+                      <span>{item.detail}</span>
+                    </div>
+                  </li>
                 ))}
-              </ol>
+              </ul>
+              <p className="card-note">这是人工核对清单，系统不做自动判定。</p>
             </article>
           </div>
+
+          <article className="report-card">
+            <div className="card-heading">
+              <CheckCircle2 size={18} />
+              <h3>七、下一步行动</h3>
+            </div>
+            <ol className="action-list">
+              {report.nextActions.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ol>
+          </article>
 
           <div className="section-grid">
             <article className="report-card">
               <div className="card-heading">
                 <FileText size={18} />
-                <h3>六、英文 Listing 素材</h3>
+                <h3>八、英文 Listing 素材</h3>
               </div>
               <pre>{listingDraft}</pre>
             </article>
@@ -1181,7 +1238,7 @@ function App() {
             <article className="report-card">
               <div className="card-heading">
                 <Megaphone size={18} />
-                <h3>七、英文 TikTok 素材</h3>
+                <h3>九、英文 TikTok 素材</h3>
               </div>
               <pre>{adScript}</pre>
             </article>
@@ -1189,10 +1246,11 @@ function App() {
 
           <article className="risk-note">
             <strong>边界提醒</strong>
-            <p>
-              当前版本是前端 MVP，链接解析、竞品销量、社媒热度和服务商查询仍是模拟报告结构。
-              真实上线前需要接入后端解析、AI 生成、汇率、价格比较和日志脱敏。
-            </p>
+            <ul>
+              {report.risks.map((risk) => (
+                <li key={risk}>{risk}</li>
+              ))}
+            </ul>
           </article>
         </section>
       </section>
